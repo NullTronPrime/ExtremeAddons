@@ -2,6 +2,7 @@ package net.autismicannoyance.exadditions.world.dimension;
 
 import net.autismicannoyance.exadditions.ExAdditions;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -105,11 +106,8 @@ public class ArcanePouchDimensionManager {
             net.minecraft.server.MinecraftServer server = overworld.getServer();
             net.minecraft.core.RegistryAccess registryAccess = server.registryAccess();
             net.minecraft.core.Registry<DimensionType> dimTypeRegistry = registryAccess.registryOrThrow(Registries.DIMENSION_TYPE);
-            DimensionType dimType = dimTypeRegistry.get(dimTypeKey);
-
-            if (dimType == null) {
-                dimType = overworld.dimensionType();
-            }
+            Holder<DimensionType> dimTypeHolder = dimTypeRegistry.getHolder(dimTypeKey)
+                    .orElseGet(overworld::dimensionTypeRegistration);
 
             LevelStorageSource.LevelStorageAccess storageAccess;
             try {
@@ -129,7 +127,7 @@ public class ArcanePouchDimensionManager {
                     pouchUUID.getMostSignificantBits());
 
             LevelStem levelStem = new LevelStem(
-                    registryAccess.registryOrThrow(Registries.DIMENSION_TYPE).getHolderOrThrow(dimTypeKey),
+                    dimTypeHolder,
                     generator
             );
 
