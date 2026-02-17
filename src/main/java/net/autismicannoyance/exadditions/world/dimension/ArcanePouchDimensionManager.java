@@ -107,8 +107,13 @@ public class ArcanePouchDimensionManager {
             net.minecraft.server.MinecraftServer server = overworld.getServer();
             net.minecraft.core.RegistryAccess registryAccess = server.registryAccess();
             net.minecraft.core.Registry<DimensionType> dimTypeRegistry = registryAccess.registryOrThrow(Registries.DIMENSION_TYPE);
-            Holder<DimensionType> dimTypeHolder = dimTypeRegistry.getHolder(dimTypeKey)
-                    .orElseGet(overworld::dimensionTypeRegistration);
+            Holder<DimensionType> dimTypeHolder;
+            java.util.Optional<Holder.Reference<DimensionType>> registeredDimType = dimTypeRegistry.getHolder(dimTypeKey);
+            if (registeredDimType.isPresent()) {
+                dimTypeHolder = registeredDimType.get();
+            } else {
+                dimTypeHolder = overworld.dimensionTypeRegistration();
+            }
 
             LevelStorageSource.LevelStorageAccess storageAccess;
             try {
