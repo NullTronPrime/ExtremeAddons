@@ -3,6 +3,7 @@ package net.autismicannoyance.exadditions.world.dimension;
 import net.autismicannoyance.exadditions.ExAdditions;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -261,27 +262,58 @@ public class ArcanePouchDimensionManager {
     private static void syncPouchToClients(ServerLevel pouchLevel, UUID pouchUUID) {
         try {
             ListTag entityData = new ListTag();
-            AABB searchBox = new AABB(-10, 60, -10, 10, 75, 10);
+            ListTag blockData = new ListTag();
+            AABB searchBox = new AABB(-64, 40, -64, 64, 96, 64);
             List<Entity> entities = pouchLevel.getEntities((Entity) null, searchBox, e -> e instanceof LivingEntity);
+
+            int maxDistance = 8;
 
             for (Entity entity : entities) {
                 CompoundTag tag = new CompoundTag();
                 entity.save(tag);
                 entityData.add(tag);
+
+                int entityDistance = (int) Math.ceil(Math.max(Math.abs(entity.getX()), Math.abs(entity.getZ())));
+                if (entityDistance > maxDistance) {
+                    maxDistance = entityDistance;
+                }
+            }
+
+            for (int x = -64; x <= 64; x++) {
+                for (int z = -64; z <= 64; z++) {
+                    for (int y = 40; y <= 96; y++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (pouchLevel.getBlockState(pos).isAir()) {
+                            continue;
+                        }
+
+                        CompoundTag blockTag = new CompoundTag();
+                        blockTag.putInt("X", x);
+                        blockTag.putInt("Y", y);
+                        blockTag.putInt("Z", z);
+                        blockTag.putString("Block", BuiltInRegistries.BLOCK.getKey(pouchLevel.getBlockState(pos).getBlock()).toString());
+                        blockData.add(blockTag);
+
+                        int blockDistance = Math.max(Math.abs(x), Math.abs(z));
+                        if (blockDistance > maxDistance) {
+                            maxDistance = blockDistance;
+                        }
+                    }
+                }
             }
 
             ServerLevel overworld = pouchLevel.getServer().overworld();
             for (ServerPlayer player : overworld.players()) {
                 net.autismicannoyance.exadditions.network.ModNetworking.CHANNEL.send(
                         PacketDistributor.PLAYER.with(() -> player),
-                        new net.autismicannoyance.exadditions.network.PouchEntitySyncPacket(pouchUUID, entityData)
+                        new net.autismicannoyance.exadditions.network.PouchEntitySyncPacket(pouchUUID, entityData, blockData, maxDistance)
                 );
             }
 
             for (ServerPlayer player : pouchLevel.players()) {
                 net.autismicannoyance.exadditions.network.ModNetworking.CHANNEL.send(
                         PacketDistributor.PLAYER.with(() -> player),
-                        new net.autismicannoyance.exadditions.network.PouchEntitySyncPacket(pouchUUID, entityData)
+                        new net.autismicannoyance.exadditions.network.PouchEntitySyncPacket(pouchUUID, entityData, blockData, maxDistance)
                 );
             }
         } catch (Exception e) {

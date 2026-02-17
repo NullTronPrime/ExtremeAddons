@@ -7,18 +7,21 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.Block;
 import java.util.Optional;
 
 public class ArcanePouchTooltipRenderer implements ClientTooltipComponent {
     private final ArcanePouchItem.ArcanePouchTooltip tooltip;
+    private static final int GRID_SIZE = 32;
     private static final int VIEW_SIZE = 160;
     private static final int PADDING = 8;
-    private static final double SCALE = 10.0; // 10 blocks = full view width
 
     public ArcanePouchTooltipRenderer(ArcanePouchItem.ArcanePouchTooltip tooltip) {
         this.tooltip = tooltip;
@@ -41,58 +44,43 @@ public class ArcanePouchTooltipRenderer implements ClientTooltipComponent {
 
         int bgX = x + PADDING;
         int bgY = y + PADDING;
-
-        // Draw background - darker space-like background
-        graphics.fill(bgX, bgY, bgX + VIEW_SIZE, bgY + VIEW_SIZE, 0xFF0A0A1A);
-
-        // Draw border
-        graphics.fill(bgX - 1, bgY - 1, bgX + VIEW_SIZE + 1, bgY, 0xFF4A4A6A); // Top
-        graphics.fill(bgX - 1, bgY + VIEW_SIZE, bgX + VIEW_SIZE + 1, bgY + VIEW_SIZE + 1, 0xFF4A4A6A); // Bottom
-        graphics.fill(bgX - 1, bgY, bgX, bgY + VIEW_SIZE, 0xFF4A4A6A); // Left
-        graphics.fill(bgX + VIEW_SIZE, bgY, bgX + VIEW_SIZE + 1, bgY + VIEW_SIZE, 0xFF4A4A6A); // Right
-
         int centerX = bgX + VIEW_SIZE / 2;
         int centerY = bgY + VIEW_SIZE / 2;
 
-        // Draw grid lines for reference
-        int gridSpacing = VIEW_SIZE / 8;
-        for (int i = 1; i < 8; i++) {
-            int pos = bgX + i * gridSpacing;
-            graphics.fill(pos, bgY, pos + 1, bgY + VIEW_SIZE, 0xFF1A1A2E);
-            pos = bgY + i * gridSpacing;
-            graphics.fill(bgX, pos, bgX + VIEW_SIZE, pos + 1, 0xFF1A1A2E);
+        graphics.fill(bgX, bgY, bgX + VIEW_SIZE, bgY + VIEW_SIZE, 0xFF0A0A1A);
+        graphics.fill(bgX - 1, bgY - 1, bgX + VIEW_SIZE + 1, bgY, 0xFF4A4A6A);
+        graphics.fill(bgX - 1, bgY + VIEW_SIZE, bgX + VIEW_SIZE + 1, bgY + VIEW_SIZE + 1, 0xFF4A4A6A);
+        graphics.fill(bgX - 1, bgY, bgX, bgY + VIEW_SIZE, 0xFF4A4A6A);
+        graphics.fill(bgX + VIEW_SIZE, bgY, bgX + VIEW_SIZE + 1, bgY + VIEW_SIZE, 0xFF4A4A6A);
+
+        // 32x32 grid for the 17-block pouch floor (with dynamic scaling for spread).
+        int cellSize = Math.max(1, VIEW_SIZE / GRID_SIZE);
+        for (int i = 0; i <= GRID_SIZE; i++) {
+            int gx = bgX + i * cellSize;
+            int gy = bgY + i * cellSize;
+            graphics.fill(gx, bgY, gx + 1, bgY + VIEW_SIZE, 0xFF151A2E);
+            graphics.fill(bgX, gy, bgX + VIEW_SIZE, gy + 1, 0xFF151A2E);
         }
 
-        // Draw center platform marker (diamond block at 0,0)
-        graphics.fill(centerX - 3, centerY - 3, centerX + 3, centerY + 3, 0xFF00FFFF);
+        ListTag entityData = PouchClientData.getEntityData(tooltip.pouchUUID());
+        ListTag blockData = PouchClientData.getBlockData(tooltip.pouchUUID());
+        int range = Math.max(8, PouchClientData.getViewRange(tooltip.pouchUUID()));
+
+        renderBlocks(bgX, bgY, cellSize, range, blockData, graphics);
+
+        // Draw center marker (diamond platform center).
         graphics.fill(centerX - 2, centerY - 2, centerX + 2, centerY + 2, 0xFFFFD700);
 
-        // Draw range circle (8 block radius)
-        int circleRadius = (int) (VIEW_SIZE / 2 * 0.8); // 80% of view
-        for (int angle = 0; angle < 360; angle += 2) {
-            double rad = Math.toRadians(angle);
-            int px = centerX + (int) (Math.cos(rad) * circleRadius);
-            int py = centerY + (int) (Math.sin(rad) * circleRadius);
-            graphics.fill(px, py, px + 1, py + 1, 0xFF2A2A4A);
-        }
-
-        // Get entity data from client cache
-        ListTag entityData = PouchClientData.getPouchData(tooltip.pouchUUID());
-
-        if (entityData.isEmpty()) {
-            // No data yet - show loading message
-            String msg = "No entities";
+        if (entityData.isEmpty() && blockData.isEmpty()) {
+            String msg = "No data";
             int msgWidth = font.width(msg);
             graphics.drawString(font, msg, centerX - msgWidth / 2, centerY - 4, 0xFF666666, false);
             return;
         }
 
-        // Render entities at their actual positions
         for (int i = 0; i < entityData.size(); i++) {
             try {
                 CompoundTag tag = entityData.getCompound(i);
-
-                // Get position from NBT
                 ListTag posList = tag.getList("Pos", 6);
                 if (posList.size() != 3) continue;
 
@@ -100,30 +88,60 @@ public class ArcanePouchTooltipRenderer implements ClientTooltipComponent {
                 double entityZ = posList.getDouble(2);
                 double entityY = posList.getDouble(1);
 
-                // Convert world position to screen position
-                // Center of view is 0,0 in world space
-                int screenX = centerX + (int) ((entityX / SCALE) * (VIEW_SIZE / 2));
-                int screenY = centerY + (int) ((entityZ / SCALE) * (VIEW_SIZE / 2));
+                int screenX = toScreen(bgX, entityX, range);
+                int screenY = toScreen(bgY, entityZ, range);
 
-                // Only render if within view bounds
-                if (screenX < bgX || screenX > bgX + VIEW_SIZE ||
-                        screenY < bgY || screenY > bgY + VIEW_SIZE) {
+                if (screenX < bgX || screenX > bgX + VIEW_SIZE || screenY < bgY || screenY > bgY + VIEW_SIZE) {
                     continue;
                 }
 
-                // Render the entity
                 renderEntityAtPosition(graphics, mc, tag, screenX, screenY, entityY);
-
-            } catch (Exception e) {
-                // Skip problematic entities
+            } catch (Exception ignored) {
             }
         }
 
-        // Draw compass/labels
+        graphics.drawString(font, "R:" + range, bgX + 3, bgY + 3, 0xFFAAAAAA, false);
         graphics.drawString(font, "N", centerX - 3, bgY + 2, 0xFFAAAAAA, false);
         graphics.drawString(font, "S", centerX - 3, bgY + VIEW_SIZE - 10, 0xFFAAAAAA, false);
         graphics.drawString(font, "W", bgX + 2, centerY - 4, 0xFFAAAAAA, false);
         graphics.drawString(font, "E", bgX + VIEW_SIZE - 8, centerY - 4, 0xFFAAAAAA, false);
+    }
+
+    private void renderBlocks(int bgX, int bgY, int cellSize, int range, ListTag blockData, GuiGraphics graphics) {
+        for (int i = 0; i < blockData.size(); i++) {
+            CompoundTag block = blockData.getCompound(i);
+            int worldX = block.getInt("X");
+            int worldZ = block.getInt("Z");
+            String blockId = block.getString("Block");
+
+            int color = colorForBlock(blockId);
+            int px = toScreen(bgX, worldX, range);
+            int py = toScreen(bgY, worldZ, range);
+            int radius = Math.max(1, cellSize / 2);
+            graphics.fill(px - radius, py - radius, px + radius, py + radius, color);
+        }
+    }
+
+    private int toScreen(int origin, double worldPos, int range) {
+        double normalized = (worldPos + range) / (double) (range * 2);
+        normalized = Math.max(0.0, Math.min(1.0, normalized));
+        return origin + (int) (normalized * VIEW_SIZE);
+    }
+
+    private int colorForBlock(String blockId) {
+        if ("minecraft:diamond_block".equals(blockId)) return 0xFF00FFFF;
+        if ("minecraft:obsidian".equals(blockId)) return 0xFF2D1842;
+
+        ResourceLocation id = ResourceLocation.tryParse(blockId);
+        if (id == null) return 0xFF777777;
+
+        Block block = BuiltInRegistries.BLOCK.get(id);
+        if (block == null || block.defaultBlockState().isAir()) return 0x00000000;
+
+        if (block.defaultBlockState().isSolid()) {
+            return 0xFF6A6A6A;
+        }
+        return 0xFF55AA55;
     }
 
     private void renderEntityAtPosition(GuiGraphics graphics, Minecraft mc, CompoundTag tag, int screenX, int screenY, double worldY) {
@@ -131,7 +149,6 @@ public class ArcanePouchTooltipRenderer implements ClientTooltipComponent {
             String id = tag.getString("id");
             Optional<EntityType<?>> maybeType = EntityType.byString(id);
             if (maybeType.isEmpty()) {
-                // Draw fallback dot
                 graphics.fill(screenX - 2, screenY - 2, screenX + 2, screenY + 2, 0xFFFF0000);
                 return;
             }
@@ -143,7 +160,6 @@ public class ArcanePouchTooltipRenderer implements ClientTooltipComponent {
                 return;
             }
 
-            // Load entity data
             CompoundTag loadTag = tag.copy();
             loadTag.remove("Pos");
             loadTag.remove("UUID");
@@ -154,39 +170,25 @@ public class ArcanePouchTooltipRenderer implements ClientTooltipComponent {
                 living.load(loadTag);
                 living.tickCount = (int) (mc.level.getGameTime() % 24000);
 
-                // Calculate entity size based on Y position (simulate perspective)
-                int size = 16;
-                if (worldY > 65) {
-                    size = 18; // Slightly larger if above platform
-                } else if (worldY < 65) {
-                    size = 14; // Slightly smaller if below
-                }
+                int size = worldY > 65 ? 18 : (worldY < 65 ? 14 : 16);
 
-                // Render entity model
                 RenderSystem.enableBlend();
-                // Use current game time for animation
-                float mouseX = 0f;
-                float mouseY = 0f;
                 InventoryScreen.renderEntityInInventoryFollowsAngle(
                         graphics,
                         screenX,
-                        screenY + size / 4, // Offset to show feet at the position
+                        screenY + size / 4,
                         size / 2,
-                        mouseX,
-                        mouseY,
+                        0f,
+                        0f,
                         living
                 );
                 RenderSystem.disableBlend();
 
-                // Draw position indicator dot beneath entity
                 graphics.fill(screenX - 1, screenY - 1, screenX + 1, screenY + 1, 0xFF00FF00);
-
             } catch (Exception ex) {
-                // Fallback to simple dot
                 graphics.fill(screenX - 2, screenY - 2, screenX + 2, screenY + 2, 0xFFFFAA00);
             }
         } catch (Exception ex) {
-            // Ultimate fallback
             graphics.fill(screenX - 2, screenY - 2, screenX + 2, screenY + 2, 0xFFAA0000);
         }
     }

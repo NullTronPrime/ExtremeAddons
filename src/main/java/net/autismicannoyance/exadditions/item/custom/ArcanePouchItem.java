@@ -6,6 +6,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
@@ -19,7 +20,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.autismicannoyance.exadditions.world.dimension.ArcanePouchDimensionManager;
 import net.minecraftforge.common.util.ITeleporter;
@@ -34,6 +34,7 @@ public class ArcanePouchItem extends Item {
     private static final String TAG_MOBS = "Mobs";
     private static final String TAG_DEAD_MOBS = "DeadMobs";
     private static final String TAG_RETURN_POS = "ReturnPos";
+    private static final String TAG_RETURN_DIM = "ReturnDim";
     private static final int PLATFORM_Y = 64;
 
     public ArcanePouchItem(Properties p) {
@@ -75,14 +76,8 @@ public class ArcanePouchItem extends Item {
                     // CRITICAL: Call with FALSE to prevent relative positioning
                     Entity e = repositionEntity.apply(false);
 
-                    // Random position on platform (not center, spread mobs out)
-                    double angle = destWorld.random.nextDouble() * Math.PI * 2;
-                    double radius = 2 + destWorld.random.nextDouble() * 4; // 2-6 blocks from center
-                    double x = Math.cos(angle) * radius;
-                    double z = Math.sin(angle) * radius;
-
-                    // ABSOLUTE positioning - no relation to overworld coords
-                    e.moveTo(x, PLATFORM_Y + 1.5, z, yaw, 0);
+                    // Always spawn captured entities above the pouch center marker.
+                    e.moveTo(0.5, PLATFORM_Y + 1.5, 0.5, yaw, 0);
                     e.setDeltaMovement(Vec3.ZERO);
                     e.setOnGround(false);
                     e.fallDistance = 0;
@@ -130,33 +125,45 @@ public class ArcanePouchItem extends Item {
             return false;
         }
 
-        ServerLevel overworld = serverPlayer.getServer().overworld();
-
-        BlockPos exitPos;
         CompoundTag tag = stack.getOrCreateTag();
-        if (tag.contains(TAG_RETURN_POS)) {
-            CompoundTag posTag = tag.getCompound(TAG_RETURN_POS);
-            exitPos = new BlockPos(
-                    posTag.getInt("X"),
-                    posTag.getInt("Y"),
-                    posTag.getInt("Z")
-            );
-            tag.remove(TAG_RETURN_POS);
-        } else {
-            exitPos = overworld.getSharedSpawnPos();
+        ServerLevel exitLevel = serverPlayer.getServer().overworld();
+        double exitX = exitLevel.getSharedSpawnPos().getX() + 0.5;
+        double exitY = exitLevel.getSharedSpawnPos().getY() + 1;
+        double exitZ = exitLevel.getSharedSpawnPos().getZ() + 0.5;
+
+        if (tag.contains(TAG_RETURN_DIM, 8)) {
+            ResourceLocation dimId = ResourceLocation.tryParse(tag.getString(TAG_RETURN_DIM));
+            if (dimId != null) {
+                ResourceKey<Level> key = ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION, dimId);
+                ServerLevel requestedLevel = serverPlayer.getServer().getLevel(key);
+                if (requestedLevel != null) {
+                    exitLevel = requestedLevel;
+                }
+            }
         }
 
-        BlockPos safePos = findSafeExitPosition(overworld, exitPos);
+        if (tag.contains(TAG_RETURN_POS, 10)) {
+            CompoundTag posTag = tag.getCompound(TAG_RETURN_POS);
+            exitX = posTag.getDouble("X");
+            exitY = posTag.getDouble("Y");
+            exitZ = posTag.getDouble("Z");
+            tag.remove(TAG_RETURN_POS);
+            tag.remove(TAG_RETURN_DIM);
+        }
 
-        // CRITICAL FIX: Use portals FALSE
-        serverPlayer.changeDimension(overworld, new ITeleporter() {
+        final ServerLevel finalExitLevel = exitLevel;
+        final double finalExitX = exitX;
+        final double finalExitY = exitY;
+        final double finalExitZ = exitZ;
+
+        serverPlayer.changeDimension(finalExitLevel, new ITeleporter() {
             @Override
             public Entity placeEntity(Entity entity, ServerLevel currentWorld, ServerLevel destWorld, float yaw, Function<Boolean, Entity> repositionEntity) {
                 // CRITICAL: FALSE to prevent relative positioning
                 Entity e = repositionEntity.apply(false);
 
-                // ABSOLUTE positioning to saved location
-                e.moveTo(safePos.getX() + 0.5, safePos.getY() + 1, safePos.getZ() + 0.5, e.getYRot(), e.getXRot());
+                // Return to the exact position where this pouch entry started.
+                e.moveTo(finalExitX, finalExitY, finalExitZ, e.getYRot(), e.getXRot());
                 e.setDeltaMovement(Vec3.ZERO);
                 e.fallDistance = 0;
 
@@ -173,40 +180,6 @@ public class ArcanePouchItem extends Item {
         return true;
     }
 
-    private static BlockPos findSafeExitPosition(ServerLevel level, BlockPos targetPos) {
-        if (isSafePosition(level, targetPos)) {
-            return targetPos;
-        }
-
-        for (int radius = 1; radius <= 10; radius++) {
-            for (int x = -radius; x <= radius; x++) {
-                for (int z = -radius; z <= radius; z++) {
-                    if (Math.abs(x) != radius && Math.abs(z) != radius) continue;
-
-                    BlockPos testPos = targetPos.offset(x, 0, z);
-                    BlockPos groundPos = findGroundBelow(level, testPos);
-
-                    if (isSafePosition(level, groundPos)) {
-                        return groundPos;
-                    }
-                }
-            }
-        }
-
-        return targetPos.above(10);
-    }
-
-    private static boolean isSafePosition(ServerLevel level, BlockPos pos) {
-        try {
-            return level.getBlockState(pos).isSolid() &&
-                    level.getBlockState(pos.above()).isAir() &&
-                    level.getBlockState(pos.above(2)).isAir() &&
-                    !level.getBlockState(pos).is(Blocks.LAVA) &&
-                    !level.getBlockState(pos).is(Blocks.FIRE);
-        } catch (Exception e) {
-            return false;
-        }
-    }
 
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
@@ -234,13 +207,14 @@ public class ArcanePouchItem extends Item {
                     return InteractionResultHolder.fail(stack);
                 }
 
-                // Save return position
-                BlockPos currentPos = player.blockPosition();
+                // Save exact return position and dimension.
+                Vec3 currentPos = player.position();
                 CompoundTag posTag = new CompoundTag();
-                posTag.putInt("X", currentPos.getX());
-                posTag.putInt("Y", currentPos.getY());
-                posTag.putInt("Z", currentPos.getZ());
+                posTag.putDouble("X", currentPos.x);
+                posTag.putDouble("Y", currentPos.y);
+                posTag.putDouble("Z", currentPos.z);
                 stack.getOrCreateTag().put(TAG_RETURN_POS, posTag);
+                stack.getOrCreateTag().putString(TAG_RETURN_DIM, serverLevel.dimension().location().toString());
 
                 // CRITICAL FIX: Use portals FALSE to prevent relative positioning
                 Entity teleported = player.changeDimension(pouchLevel, new ITeleporter() {

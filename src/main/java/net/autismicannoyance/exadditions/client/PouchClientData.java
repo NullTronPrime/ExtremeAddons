@@ -9,41 +9,43 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Client-side storage for pouch dimension entity data.
+ * Client-side storage for pouch dimension entity and block data.
  * This data is synced from the server via PouchEntitySyncPacket.
- * Used by the tooltip renderer to display real-time entity positions.
  */
 @OnlyIn(Dist.CLIENT)
 public class PouchClientData {
     private static final Map<UUID, ListTag> POUCH_ENTITY_DATA = new HashMap<>();
+    private static final Map<UUID, ListTag> POUCH_BLOCK_DATA = new HashMap<>();
+    private static final Map<UUID, Integer> POUCH_VIEW_RANGE = new HashMap<>();
 
-    /**
-     * Updates the cached entity data for a specific pouch.
-     * Called when receiving PouchEntitySyncPacket from server.
-     *
-     * @param pouchUUID The UUID of the pouch dimension
-     * @param entityData NBT list containing entity data with positions
-     */
-    public static void updatePouchData(UUID pouchUUID, ListTag entityData) {
+    public static void updatePouchData(UUID pouchUUID, ListTag entityData, ListTag blockData, int viewRange) {
         POUCH_ENTITY_DATA.put(pouchUUID, entityData);
+        POUCH_BLOCK_DATA.put(pouchUUID, blockData);
+        POUCH_VIEW_RANGE.put(pouchUUID, Math.max(8, viewRange));
     }
 
-    /**
-     * Gets the cached entity data for a specific pouch.
-     * Returns empty list if no data is cached.
-     *
-     * @param pouchUUID The UUID of the pouch dimension
-     * @return ListTag containing entity data, or empty list
-     */
-    public static ListTag getPouchData(UUID pouchUUID) {
+    public static ListTag getEntityData(UUID pouchUUID) {
         return POUCH_ENTITY_DATA.getOrDefault(pouchUUID, new ListTag());
     }
 
+    public static ListTag getBlockData(UUID pouchUUID) {
+        return POUCH_BLOCK_DATA.getOrDefault(pouchUUID, new ListTag());
+    }
+
+    public static int getViewRange(UUID pouchUUID) {
+        return POUCH_VIEW_RANGE.getOrDefault(pouchUUID, 8);
+    }
+
     /**
-     * Clears all cached pouch data.
-     * Should be called when disconnecting from server.
+     * Backwards-compatible alias for existing call sites.
      */
+    public static ListTag getPouchData(UUID pouchUUID) {
+        return getEntityData(pouchUUID);
+    }
+
     public static void clear() {
         POUCH_ENTITY_DATA.clear();
+        POUCH_BLOCK_DATA.clear();
+        POUCH_VIEW_RANGE.clear();
     }
 }

@@ -56,11 +56,13 @@ public class ArcanePouchChunkGenerator extends ChunkGenerator {
         int minY = chunk.getMinBuildHeight();
         int maxY = chunk.getMaxBuildHeight();
 
-        // FILL EVERYTHING WITH AIR FIRST
+        // FILL EVERYTHING WITH AIR FIRST (world coordinates, not local chunk coordinates).
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                for (int y = minY; y <= maxY; y++) {
-                    BlockPos pos = new BlockPos(x, y, z);
+                int worldX = chunkPos.getMinBlockX() + x;
+                int worldZ = chunkPos.getMinBlockZ() + z;
+                for (int y = minY; y < maxY; y++) {
+                    BlockPos pos = new BlockPos(worldX, y, worldZ);
                     chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), false);
                 }
             }
@@ -74,7 +76,7 @@ public class ArcanePouchChunkGenerator extends ChunkGenerator {
                 int distSq = worldX * worldX + worldZ * worldZ;
 
                 if (distSq <= RADIUS * RADIUS) {
-                    BlockPos platformPos = new BlockPos(x, PLATFORM_Y, z);
+                    BlockPos platformPos = new BlockPos(worldX, PLATFORM_Y, worldZ);
 
                     if (worldX == 0 && worldZ == 0) {
                         chunk.setBlockState(platformPos, Blocks.DIAMOND_BLOCK.defaultBlockState(), false);
@@ -104,8 +106,23 @@ public class ArcanePouchChunkGenerator extends ChunkGenerator {
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Executor executor, Blender blender, RandomState randomState,
                                                         StructureManager structureManager, ChunkAccess chunk) {
-        // CRITICAL: Return chunk immediately, don't fill with noise
-        return CompletableFuture.completedFuture(chunk);
+        return CompletableFuture.supplyAsync(() -> {
+            ChunkPos chunkPos = chunk.getPos();
+            int minY = chunk.getMinBuildHeight();
+            int maxY = chunk.getMaxBuildHeight();
+
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    int worldX = chunkPos.getMinBlockX() + x;
+                    int worldZ = chunkPos.getMinBlockZ() + z;
+                    for (int y = minY; y < maxY; y++) {
+                        chunk.setBlockState(new BlockPos(worldX, y, worldZ), Blocks.AIR.defaultBlockState(), false);
+                    }
+                }
+            }
+
+            return chunk;
+        }, executor);
     }
 
     @Override
